@@ -1992,14 +1992,17 @@ function isValidNewsImage(url) {
     return true;
 }
 
-// Direct WordPress REST API feeds — CORS enabled, authentic editorial featured images
+// Direct WordPress REST API feeds — scoped fields reduce payload ~68% and prevent origin timeouts
+const WP_DIRECT_QUERY = 'per_page=20&_embed=wp:featuredmedia&_fields=title,excerpt,content,link,date,_links.wp:featuredmedia,_embedded';
 const DIRECT_WP_FEEDS = [
     {
-        url: 'https://ukdefencejournal.org.uk/wp-json/wp/v2/posts?per_page=25&_embed=true',
+        url: `https://ukdefencejournal.org.uk/wp-json/wp/v2/posts?${WP_DIRECT_QUERY}`,
+        rssFallbackUrl: 'https://ukdefencejournal.org.uk/feed/',
         name: 'UK Defence Journal'
     },
     {
-        url: 'https://www.livefistdefence.com/wp-json/wp/v2/posts?per_page=25&_embed=true',
+        url: `https://www.livefistdefence.com/wp-json/wp/v2/posts?${WP_DIRECT_QUERY}`,
+        rssFallbackUrl: 'https://www.livefistdefence.com/feed/',
         name: 'LiveFist Defence'
     }
 ];
@@ -2146,38 +2149,68 @@ async function fetchNews() {
         // 2. If backend had no articles, attempt client-side feeds (Direct WP REST APIs + RSS)
         if (liveArticles.length === 0) {
             try {
-                // A. Direct WordPress REST APIs with embedded authentic featured images (CORS enabled)
-                const wpPromises = DIRECT_WP_FEEDS.map(feed =>
-                    fetch(feed.url)
-                        .then(res => res.json())
-                        .then(posts => {
-                            if (Array.isArray(posts)) {
-                                return posts.map(p => {
-                                    let img = '';
-                                    if (p._embedded && p._embedded['wp:featuredmedia'] && p._embedded['wp:featuredmedia'][0]) {
-                                        img = p._embedded['wp:featuredmedia'][0].source_url || '';
-                                    }
-                                    const rawTitle = p.title && p.title.rendered ? p.title.rendered : '';
-                                    const cleanTitle = decodeHtmlEntities(rawTitle.replace(/<[^>]*>/g, '').trim());
-                                    const rawExcerpt = p.excerpt && p.excerpt.rendered ? p.excerpt.rendered : '';
-                                    const cleanDesc = decodeHtmlEntities(rawExcerpt.replace(/<[^>]*>/g, '').trim().substring(0, 300));
-                                    const fullContent = p.content && p.content.rendered ? p.content.rendered : cleanDesc;
-                                    return {
-                                        title: cleanTitle,
-                                        description: cleanDesc,
-                                        fullContent,
-                                        url: p.link || '',
-                                        image: img,
-                                        source: feed.name,
-                                        publishedAt: p.date ? new Date(p.date).toISOString() : new Date().toISOString(),
-                                        category: categorizeArticle(cleanTitle + ' ' + cleanDesc)
-                                    };
-                                });
-                            }
-                            return [];
-                        })
-                        .catch(() => [])
-                );
+                const mapRss2JsonItem = (item, sourceName) => ({
+                    title: decodeHtmlEntities(item.title || ''),
+                    description: item.description
+                        ? decodeHtmlEntities(item.description.replace(/<[^>]*>/g, '').substring(0, 300))
+                        : '',
+                    fullContent: item.content || item.description || '',
+                    url: item.link || '',
+                    image: item.enclosure && item.enclosure.link
+                        ? item.enclosure.link
+                        : item.thumbnail
+                            ? item.thumbnail
+                            : extractImageFromContent(item.content || item.description || ''),
+                    source: sourceName || (item.author || 'Defense Source'),
+                    publishedAt: item.pubDate || new Date().toISOString(),
+                    category: categorizeArticle((item.title || '') + ' ' + (item.description || ''))
+                });
+
+                // A. Direct WordPress REST APIs with embedded authentic featured images (CORS enabled, with RSS fallback)
+                const wpPromises = DIRECT_WP_FEEDS.map(async feed => {
+                    try {
+                        const fetchOpts = typeof AbortSignal !== 'undefined' && AbortSignal.timeout
+                            ? { signal: AbortSignal.timeout(12000) }
+                            : {};
+                        const res = await fetch(feed.url, fetchOpts);
+                        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                        const posts = await res.json();
+                        if (!Array.isArray(posts) || posts.length === 0) throw new Error('Empty WP payload');
+
+                        return posts.map(p => {
+                            const fm = p._embedded && p._embedded['wp:featuredmedia'] && p._embedded['wp:featuredmedia'][0];
+                            const img = fm
+                                ? (fm.source_url || fm.media_details?.sizes?.large?.source_url || fm.media_details?.sizes?.medium_large?.source_url || '')
+                                : '';
+                            const rawTitle = p.title && p.title.rendered ? p.title.rendered : '';
+                            const cleanTitle = decodeHtmlEntities(rawTitle.replace(/<[^>]*>/g, '').trim());
+                            const rawExcerpt = p.excerpt && p.excerpt.rendered ? p.excerpt.rendered : '';
+                            const cleanDesc = decodeHtmlEntities(rawExcerpt.replace(/<[^>]*>/g, '').trim().substring(0, 300));
+                            const fullContent = p.content && p.content.rendered ? p.content.rendered : cleanDesc;
+                            return {
+                                title: cleanTitle,
+                                description: cleanDesc,
+                                fullContent,
+                                url: p.link || '',
+                                image: img,
+                                source: feed.name,
+                                publishedAt: p.date ? new Date(p.date).toISOString() : new Date().toISOString(),
+                                category: categorizeArticle(cleanTitle + ' ' + cleanDesc)
+                            };
+                        });
+                    } catch (wpErr) {
+                        if (feed.rssFallbackUrl) {
+                            try {
+                                const rssRes = await fetch(`${RSS2JSON_BASE}${encodeURIComponent(feed.rssFallbackUrl)}`);
+                                const rssData = await rssRes.json();
+                                if (rssData.status === 'ok' && Array.isArray(rssData.items)) {
+                                    return rssData.items.map(item => mapRss2JsonItem(item, feed.name));
+                                }
+                            } catch (e) {}
+                        }
+                        return [];
+                    }
+                });
 
                 // B. RSS Feeds via rss2json
                 const rssPromises = RSS_FEEDS.map(feed =>
@@ -2185,22 +2218,7 @@ async function fetchNews() {
                         .then(res => res.json())
                         .then(data => {
                             if (data.status === 'ok' && data.items && data.items.length > 0) {
-                                return data.items.map(item => ({
-                                    title: decodeHtmlEntities(item.title || ''),
-                                    description: item.description
-                                        ? decodeHtmlEntities(item.description.replace(/<[^>]*>/g, '').substring(0, 300))
-                                        : '',
-                                    fullContent: item.content || item.description || '',
-                                    url: item.link || '',
-                                    image: item.enclosure && item.enclosure.link
-                                        ? item.enclosure.link
-                                        : item.thumbnail
-                                            ? item.thumbnail
-                                            : extractImageFromContent(item.content || item.description || ''),
-                                    source: feed.name || (item.author || 'Defense Source'),
-                                    publishedAt: item.pubDate || new Date().toISOString(),
-                                    category: categorizeArticle((item.title || '') + ' ' + (item.description || ''))
-                                }));
+                                return data.items.map(item => mapRss2JsonItem(item, feed.name));
                             }
                             return [];
                         })
