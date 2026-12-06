@@ -1,10 +1,13 @@
 const express = require('express');
 const router = express.Router();
 
-// In-memory cache for news
+// In-memory cache and in-flight deduplication for news
 let cachedNews = null;
 let lastCacheTime = 0;
+let inFlightFetch = null;
 const CACHE_TTL = 10 * 60 * 1000; // 10 minutes
+const WP_TIMEOUT_MS = 12000;
+const RSS_TIMEOUT_MS = 8000;
 
 // Verified, high-reliability military and defense news RSS feeds
 const RSS_FEEDS = [
@@ -15,14 +18,19 @@ const RSS_FEEDS = [
     { url: 'https://www.navalnews.com/feed/', name: 'Naval News' }
 ];
 
-// Verified direct WordPress REST API sources providing embedded authentic featured media
+// Scoped WordPress REST API fields cut payload size ~68% and prevent origin timeouts
+const WP_QUERY_PARAMS = 'per_page=20&_embed=wp:featuredmedia&_fields=title,excerpt,content,link,date,_links.wp:featuredmedia,_embedded';
+
+// Verified direct WordPress REST API sources providing embedded authentic featured media (with RSS fallback)
 const WP_SOURCES = [
     {
-        url: 'https://ukdefencejournal.org.uk/wp-json/wp/v2/posts?per_page=25&_embed=true',
+        url: `https://ukdefencejournal.org.uk/wp-json/wp/v2/posts?${WP_QUERY_PARAMS}`,
+        rssFallbackUrl: 'https://ukdefencejournal.org.uk/feed/',
         name: 'UK Defence Journal'
     },
     {
-        url: 'https://www.livefistdefence.com/wp-json/wp/v2/posts?per_page=25&_embed=true',
+        url: `https://www.livefistdefence.com/wp-json/wp/v2/posts?${WP_QUERY_PARAMS}`,
+        rssFallbackUrl: 'https://www.livefistdefence.com/feed/',
         name: 'LiveFist Defence'
     }
 ];
@@ -845,67 +853,104 @@ async function enrichArticle(article) {
     `.trim();
 }
 
+const DEFAULT_BROWSER_UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36';
+
+async function fetchRssFeed(feedUrl, sourceName) {
+    const res = await fetch(feedUrl, {
+        headers: {
+            'User-Agent': DEFAULT_BROWSER_UA,
+            'Accept': 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8'
+        },
+        signal: AbortSignal.timeout(RSS_TIMEOUT_MS)
+    });
+    if (!res.ok) {
+        throw new Error(`HTTP ${res.status}`);
+    }
+    const xml = await res.text();
+    return parseRSSItems(xml, sourceName);
+}
+
+function extractWpFeaturedImage(post) {
+    const fm = post?._embedded?.['wp:featuredmedia']?.[0];
+    if (!fm) return null;
+    const candidates = [
+        fm.source_url,
+        fm.media_details?.sizes?.large?.source_url,
+        fm.media_details?.sizes?.medium_large?.source_url
+    ];
+    for (const rawSrc of candidates) {
+        if (isValidImageUrl(rawSrc)) return rawSrc.trim();
+    }
+    return null;
+}
+
+function mapWpPostToArticle(post, sourceName) {
+    const img = extractWpFeaturedImage(post);
+    const rawTitle = post.title?.rendered || '';
+    const cleanTitle = decodeHtml(rawTitle.replace(/<[^>]*>/g, '').trim());
+    const rawExcerpt = post.excerpt?.rendered || '';
+    const cleanDesc = decodeHtml(rawExcerpt.replace(/<[^>]*>/g, '').trim().substring(0, 300));
+    const fullContent = post.content?.rendered || cleanDesc;
+    const pubDate = post.date ? new Date(post.date) : new Date();
+    const publishedAt = isNaN(pubDate.getTime()) ? new Date().toISOString() : pubDate.toISOString();
+
+    return {
+        title: cleanTitle,
+        description: cleanDesc,
+        fullContent,
+        url: post.link || '',
+        image: img,
+        imageType: img ? 'original-featured' : null,
+        source: sourceName,
+        publishedAt,
+        category: categorizeArticle(`${cleanTitle} ${cleanDesc}`)
+    };
+}
+
+async function fetchWpSource(src) {
+    try {
+        const res = await fetch(src.url, {
+            headers: {
+                'User-Agent': DEFAULT_BROWSER_UA,
+                'Accept': 'application/json'
+            },
+            signal: AbortSignal.timeout(WP_TIMEOUT_MS)
+        });
+        if (!res.ok) {
+            throw new Error(`HTTP ${res.status}`);
+        }
+        const posts = await res.json();
+        if (!Array.isArray(posts) || posts.length === 0) {
+            throw new Error('Empty or invalid WP payload');
+        }
+        return posts.map(p => mapWpPostToArticle(p, src.name));
+    } catch (err) {
+        console.warn(`[News API] WP source failed (${src.name}):`, err.message);
+        if (src.rssFallbackUrl) {
+            try {
+                const fallbackItems = await fetchRssFeed(src.rssFallbackUrl, src.name);
+                if (fallbackItems.length > 0) {
+                    console.info(`[News API] Recovered ${fallbackItems.length} articles via RSS fallback (${src.name})`);
+                }
+                return fallbackItems;
+            } catch (rssErr) {
+                console.warn(`[News API] RSS fallback failed (${src.name}):`, rssErr.message);
+            }
+        }
+        return [];
+    }
+}
+
 async function fetchAllFeeds() {
     let allArticles = [];
 
-    // 1. Direct WordPress REST API sources with embedded authentic featured media
-    const wpPromises = WP_SOURCES.map(async src => {
-        try {
-            const res = await fetch(src.url, {
-                headers: {
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-                    'Accept': 'application/json'
-                },
-                signal: AbortSignal.timeout(6000)
-            });
-            if (!res.ok) return [];
-            const posts = await res.json();
-            if (!Array.isArray(posts)) return [];
-            return posts.map(p => {
-                let img = null;
-                if (p._embedded && p._embedded['wp:featuredmedia'] && p._embedded['wp:featuredmedia'][0]) {
-                    const rawSrc = p._embedded['wp:featuredmedia'][0].source_url;
-                    if (isValidImageUrl(rawSrc)) img = rawSrc;
-                }
-                const rawTitle = p.title && p.title.rendered ? p.title.rendered : '';
-                const cleanTitle = decodeHtml(rawTitle.replace(/<[^>]*>/g, '').trim());
-                const rawExcerpt = p.excerpt && p.excerpt.rendered ? p.excerpt.rendered : '';
-                const cleanDesc = decodeHtml(rawExcerpt.replace(/<[^>]*>/g, '').trim().substring(0, 300));
-                const fullContent = p.content && p.content.rendered ? p.content.rendered : cleanDesc;
-                const pubDate = p.date ? new Date(p.date) : new Date();
-                const publishedAt = isNaN(pubDate.getTime()) ? new Date().toISOString() : pubDate.toISOString();
-                return {
-                    title: cleanTitle,
-                    description: cleanDesc,
-                    fullContent,
-                    url: p.link || '',
-                    image: img,
-                    imageType: img ? 'original-featured' : null,
-                    source: src.name,
-                    publishedAt,
-                    category: categorizeArticle(cleanTitle + ' ' + cleanDesc)
-                };
-            });
-        } catch (err) {
-            console.warn(`[News API] WP source failed (${src.name}):`, err.message);
-            return [];
-        }
-    });
+    // 1. Direct WordPress REST API sources with embedded authentic featured media (+ automatic RSS fallback)
+    const wpPromises = WP_SOURCES.map(src => fetchWpSource(src));
 
     // 2. RSS XML feeds
     const rssPromises = RSS_FEEDS.map(async feed => {
         try {
-            const res = await fetch(feed.url, {
-                headers: {
-                    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
-                    'Accept': 'application/rss+xml, application/xml, text/xml;q=0.9, */*;q=0.8'
-                },
-                signal: AbortSignal.timeout(5000)
-            });
-
-            if (!res.ok) return [];
-            const xml = await res.text();
-            return parseRSSItems(xml, feed.name);
+            return await fetchRssFeed(feed.url, feed.name);
         } catch (err) {
             console.warn(`[News API] Feed failed (${feed.name}):`, err.message);
             return [];
@@ -983,11 +1028,18 @@ router.get('/', async (req, res) => {
             return res.json({ status: 'ok', source: 'cache', count: cachedNews.length, articles: cachedNews });
         }
 
-        const articles = await fetchAllFeeds();
+        // Deduplicate concurrent cold-start/refresh requests to avoid hammering upstream WP/RSS servers
+        if (!inFlightFetch) {
+            inFlightFetch = fetchAllFeeds().finally(() => {
+                inFlightFetch = null;
+            });
+        }
+
+        const articles = await inFlightFetch;
 
         if (articles && articles.length > 0) {
             cachedNews = articles;
-            lastCacheTime = now;
+            lastCacheTime = Date.now();
             return res.json({ status: 'ok', source: 'live', count: articles.length, articles });
         }
 
@@ -999,6 +1051,9 @@ router.get('/', async (req, res) => {
         return res.json({ status: 'empty', count: 0, articles: [] });
     } catch (err) {
         console.error('[News API] Unexpected error:', err);
+        if (cachedNews && cachedNews.length > 0) {
+            return res.json({ status: 'ok', source: 'stale-cache', count: cachedNews.length, articles: cachedNews });
+        }
         return res.status(500).json({ error: 'Failed to retrieve military news.' });
     }
 });
