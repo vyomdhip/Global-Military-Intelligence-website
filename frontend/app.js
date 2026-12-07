@@ -1936,11 +1936,14 @@ function decodeHtmlEntities(str) {
         .replace(/&#(\d+);/g, (match, dec) => String.fromCharCode(dec));
 }
 
-// Validate news article images — reject emojis, icons, tiny images, bad URLs, tracking pixels, ads, logos
+const LOCAL_ASSET_IMAGE_REGEX = /^(?:US_details|UK_details|India_details|France_details|Russia_details|Germany_details|Sweden_details|Turkey_details|Israel_details|Ukraine_details|Chinese_details|Japan_details|ROK_details|Conflicts_section)\/[A-Za-z0-9_\/-]+\.(?:png|jpe?g|webp)$/i;
+
+// Validate news article images — reject emojis, icons, tiny images, bad URLs, tracking pixels, ads, logos, video embeds
 function isValidNewsImage(url) {
     if (!url || typeof url !== 'string') return false;
     const cleanUrl = url.trim();
     if (cleanUrl.startsWith('data:image/svg+xml')) return true;
+    if (LOCAL_ASSET_IMAGE_REGEX.test(cleanUrl)) return true;
     if (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://')) return false;
 
     const u = cleanUrl.toLowerCase();
@@ -1952,6 +1955,15 @@ function isValidNewsImage(url) {
     if (u.startsWith('data:') && !cleanUrl.startsWith('data:image/svg+xml')) return false;
     if (u.endsWith('.svg') || u.includes('.svg?') || u.includes('.svg/')) return false;
 
+    // Reject video, audio, document, and embed URLs (never valid inside <img>)
+    if (/\.(mp4|webm|mov|m4v|avi|mkv|m3u8|mpd|mp3|wav|ogg|aac|pdf)(\?|#|$)/i.test(u)) return false;
+    const videoEmbedHosts = [
+        'youtube.com/embed', 'youtube-nocookie.com/embed', 'youtu.be/',
+        'player.vimeo.com', 'vimeo.com/video', 'cdn.jwplayer.com/videos',
+        'players.brightcove.net', 'dailymotion.com/embed'
+    ];
+    if (videoEmbedHosts.some(h => u.includes(h))) return false;
+
     // Reject known bad domains (tracking pixels, analytics, ad networks, avatars)
     const badDomains = [
         'emoji', 'emojipedia', 'twemoji', 'abs.twimg.com/emoji',
@@ -1959,7 +1971,7 @@ function isValidNewsImage(url) {
         'wp.com/latex', 'placeholder.com', 'placehold.it', 'placekitten',
         'pixel.wp.com', 'stat.wordpress.com',
         'assets.rbl.ms', 's0.wp.com', 's1.wp.com', 's2.wp.com',
-        'cdn.shortpixel.ai', 'i0.wp.com/s', 'feeds.feedburner',
+        'i0.wp.com/s0.wp.com', 'i0.wp.com/s1.wp.com', 'i0.wp.com/s2.wp.com', 'feeds.feedburner',
         'feedburner.com', 'rss2json.com',
         'facebook.com/tr', 'facebook.com/sharer',
         'twitter.com/intent', 'platform.twitter.com',
@@ -1993,7 +2005,7 @@ function isValidNewsImage(url) {
 }
 
 // Direct WordPress REST API feeds — scoped fields reduce payload ~68% and prevent origin timeouts
-const WP_DIRECT_QUERY = 'per_page=20&_embed=wp:featuredmedia&_fields=title,excerpt,content,link,date,_links.wp:featuredmedia,_embedded';
+const WP_DIRECT_QUERY = 'per_page=25&_embed=wp:featuredmedia&_fields=title,excerpt,content,link,date,_links.wp:featuredmedia,_embedded';
 const DIRECT_WP_FEEDS = [
     {
         url: `https://ukdefencejournal.org.uk/wp-json/wp/v2/posts?${WP_DIRECT_QUERY}`,
@@ -2004,6 +2016,21 @@ const DIRECT_WP_FEEDS = [
         url: `https://www.livefistdefence.com/wp-json/wp/v2/posts?${WP_DIRECT_QUERY}`,
         rssFallbackUrl: 'https://www.livefistdefence.com/feed/',
         name: 'LiveFist Defence'
+    },
+    {
+        url: `https://news.usni.org/wp-json/wp/v2/posts?${WP_DIRECT_QUERY}`,
+        rssFallbackUrl: 'https://news.usni.org/feed',
+        name: 'USNI News'
+    },
+    {
+        url: `https://www.navalnews.com/wp-json/wp/v2/posts?${WP_DIRECT_QUERY}`,
+        rssFallbackUrl: 'https://www.navalnews.com/feed/',
+        name: 'Naval News'
+    },
+    {
+        url: `https://idrw.org/wp-json/wp/v2/posts?${WP_DIRECT_QUERY}`,
+        rssFallbackUrl: 'https://idrw.org/feed/',
+        name: 'Indian Defence Research Wing'
     }
 ];
 
@@ -2012,13 +2039,7 @@ const RSS_FEEDS = [
     { url: 'https://feeds.feedburner.com/defense-news/home', name: 'Defense News' },
     { url: 'https://breakingdefense.com/feed/', name: 'Breaking Defense' },
     { url: 'https://www.defensenews.com/arc/outboundfeeds/rss/?outputType=xml', name: 'Defense News' },
-    { url: 'https://news.usni.org/feed', name: 'USNI News' },
-    { url: 'https://www.janes.com/feeds/news', name: 'Janes' },
-    { url: 'https://www.navalnews.com/feed/', name: 'Naval News' },
-    { url: 'https://www.armytimes.com/arc/outboundfeeds/rss/?outputType=xml', name: 'Army Times' },
-    { url: 'https://www.stripes.com/feeds/military.rss', name: 'Stars and Stripes' },
-    { url: 'https://feeds.feedburner.com/IndianDefenceNews', name: 'Indian Defence News' },
-    { url: 'https://idrw.org/feed/', name: 'Indian Defence Research Wing' }
+    { url: 'https://www.armytimes.com/arc/outboundfeeds/rss/?outputType=xml', name: 'Army Times' }
 ];
 
 const RSS2JSON_BASE = 'https://api.rss2json.com/v1/api.json?rss_url=';
@@ -2149,28 +2170,33 @@ async function fetchNews() {
         // 2. If backend had no articles, attempt client-side feeds (Direct WP REST APIs + RSS)
         if (liveArticles.length === 0) {
             try {
-                const mapRss2JsonItem = (item, sourceName) => ({
-                    title: decodeHtmlEntities(item.title || ''),
-                    description: item.description
-                        ? decodeHtmlEntities(item.description.replace(/<[^>]*>/g, '').substring(0, 300))
-                        : '',
-                    fullContent: item.content || item.description || '',
-                    url: item.link || '',
-                    image: item.enclosure && item.enclosure.link
-                        ? item.enclosure.link
-                        : item.thumbnail
-                            ? item.thumbnail
-                            : extractImageFromContent(item.content || item.description || ''),
-                    source: sourceName || (item.author || 'Defense Source'),
-                    publishedAt: item.pubDate || new Date().toISOString(),
-                    category: categorizeArticle((item.title || '') + ' ' + (item.description || ''))
-                });
+                const mapRss2JsonItem = (item, sourceName) => {
+                    const encLink = item.enclosure && item.enclosure.link ? decodeHtmlEntities(item.enclosure.link).trim() : '';
+                    const encType = item.enclosure && item.enclosure.type ? item.enclosure.type.toLowerCase() : '';
+                    const thumbLink = item.thumbnail ? decodeHtmlEntities(item.thumbnail).trim() : '';
+                    const validEnc = encLink && (!encType || encType.startsWith('image/')) && isValidNewsImage(encLink) ? encLink : '';
+                    const validThumb = thumbLink && isValidNewsImage(thumbLink) ? thumbLink : '';
+                    const img = validEnc || validThumb || extractImageFromContent(item.content || item.description || '');
+
+                    return {
+                        title: decodeHtmlEntities(item.title || ''),
+                        description: item.description
+                            ? decodeHtmlEntities(item.description.replace(/<[^>]*>/g, '').substring(0, 300))
+                            : '',
+                        fullContent: item.content || item.description || '',
+                        url: item.link || '',
+                        image: img,
+                        source: sourceName || (item.author || 'Defense Source'),
+                        publishedAt: item.pubDate || new Date().toISOString(),
+                        category: categorizeArticle((item.title || '') + ' ' + (item.description || ''))
+                    };
+                };
 
                 // A. Direct WordPress REST APIs with embedded authentic featured images (CORS enabled, with RSS fallback)
                 const wpPromises = DIRECT_WP_FEEDS.map(async feed => {
                     try {
                         const fetchOpts = typeof AbortSignal !== 'undefined' && AbortSignal.timeout
-                            ? { signal: AbortSignal.timeout(12000) }
+                            ? { signal: AbortSignal.timeout(15000) }
                             : {};
                         const res = await fetch(feed.url, fetchOpts);
                         if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -2179,12 +2205,25 @@ async function fetchNews() {
 
                         return posts.map(p => {
                             const fm = p._embedded && p._embedded['wp:featuredmedia'] && p._embedded['wp:featuredmedia'][0];
-                            const img = fm
-                                ? (fm.source_url || fm.media_details?.sizes?.large?.source_url || fm.media_details?.sizes?.medium_large?.source_url || '')
-                                : '';
+                            const fmCandidates = fm
+                                ? [fm.source_url, fm.media_details?.sizes?.large?.source_url, fm.media_details?.sizes?.medium_large?.source_url, fm.media_details?.sizes?.full?.source_url]
+                                : [];
+                            let img = '';
+                            for (const rawSrc of fmCandidates) {
+                                if (typeof rawSrc === 'string') {
+                                    const cleanSrc = decodeHtmlEntities(rawSrc).trim();
+                                    if (isValidNewsImage(cleanSrc)) {
+                                        img = cleanSrc;
+                                        break;
+                                    }
+                                }
+                            }
+                            if (!img && p.content && p.content.rendered) {
+                                img = extractImageFromContent(p.content.rendered);
+                            }
                             const rawTitle = p.title && p.title.rendered ? p.title.rendered : '';
                             const cleanTitle = decodeHtmlEntities(rawTitle.replace(/<[^>]*>/g, '').trim());
-                            const rawExcerpt = p.excerpt && p.excerpt.rendered ? p.excerpt.rendered : '';
+                            const rawExcerpt = (p.excerpt && p.excerpt.rendered) || (p.content && p.content.rendered) || '';
                             const cleanDesc = decodeHtmlEntities(rawExcerpt.replace(/<[^>]*>/g, '').trim().substring(0, 300));
                             const fullContent = p.content && p.content.rendered ? p.content.rendered : cleanDesc;
                             return {
@@ -2299,7 +2338,7 @@ async function fetchNews() {
             // Ensure every article has a verified authentic image or custom generated defense briefing graphic
             liveArticles.forEach((article) => {
                 if (!article.image || !isValidNewsImage(article.image)) {
-                    article.image = getVerifiedDefensePhoto(article.title, article.description)
+                    article.image = getVerifiedDefensePhoto(article.title, article.description, article.category, article.source)
                         || generateDefenseBriefingImage(article.title, article.category, article.source);
                 }
             });
@@ -2404,11 +2443,18 @@ function dismissNotifyBar() {
     if (notifyTimeout) { clearTimeout(notifyTimeout); notifyTimeout = null; }
 }
 
-// Helper to extract image URLs from HTML content
+// Helper to extract valid image URLs from HTML content
 function extractImageFromContent(html) {
     if (!html) return '';
-    const match = html.match(/<img[^>]+src=["']([^"']+)["']/i);
-    return match ? match[1] : '';
+    const imgRegex = /<img\b[^>]*\b(?:src|data-src|data-lazy-src)=["']([^"']+)["']/gi;
+    let match;
+    while ((match = imgRegex.exec(html)) !== null) {
+        const clean = decodeHtmlEntities(match[1]).trim();
+        if (isValidNewsImage(clean)) {
+            return clean;
+        }
+    }
+    return '';
 }
 
 function categorizeArticle(text) {
@@ -2864,108 +2910,102 @@ function renderNews(isAppend = false, prevCount = 0) {
     }
 }
 
-// Verified, authentic military photographs hosted on Wikimedia Commons via official Special:FilePath
+// Verified, authentic local military photographs served reliably with zero external rate-limits
 const AUTHENTIC_MILITARY_PHOTO_MAP = [
-    // 1. Intelligence, Counter-Intelligence, Spy-Catchers, Defense Security & Whitehall MOD
+    // 1. Strategic Nuclear Deterrent & SSBN Submarines
     {
-        match: /\b(spy|spy-catcher|counter-intelligence|counterintelligence|espionage|secret agent|treason|mole|whistleblower|classified leak|intelligence chief|defence chief|security chief|ministry of defence|mod\b|whitehall|military police|court martial|arrest)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/Ministry_of_Defence_Main_Building_Mars_2014.jpg?width=800'
+        match: /\b(deterrent|deterrence|trident|nuclear deterrent|nuclear submarine|deterrence patrol|patrol record|vanguard|ssbn|ohio-class|columbia-class|strategic patrol)\b/i,
+        image: 'UK_details/UK_navy_details/vanguard_class_ssbn.png'
     },
-    // 2. NATO Alliances, Summits, Preparedness & Readiness Baselines
+    // 2. Submarines & Undersea Warfare
     {
-        match: /\b(nato|allied|alliance|preparedness|pledge|treaty|brussels|civil readiness|readiness baselines?|coalition|defense pact|defense spending)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/Brussels_NATO_Headquarters.jpg?width=800'
+        match: /\b(submarine|submersible|torpedo|undersea|virginia-class|astute|scorpene|kalvari)\b/i,
+        image: 'US_details/US_navy_details/virginia_class_ssn.png'
     },
-    // 3. Strategic Nuclear Deterrent & Trident Submarines
+    // 3. Maritime Chokepoints, Aircraft Carriers & Fleet Operations
     {
-        match: /\b(deterrent|trident|nuclear deterrent|nuclear submarine|deterrence patrol|patrol record|vanguard|ssbn|strategic patrol)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/HMS_Vanguard_(S28).jpg?width=800'
+        match: /\b(hormuz|strait|chokepoint|red sea|bab-el-mandeb|tanker|commercial shipping|merchant vessel|convoy escort|aircraft carrier|carrier strike|cno|chief of naval operations|fleet|navy|naval|admiral|maritime)\b/i,
+        image: 'US_details/US_navy_details/nimitz_class_carrier.png'
     },
-    // 4. Maritime Chokepoints, Strait of Hormuz & Commercial Shipping Protection
+    // 4. Frigates, Destroyers & Anti-Submarine Warfare
     {
-        match: /\b(hormuz|strait|chokepoint|red sea|bab-el-mandeb|tanker|commercial shipping|shipping jammed|merchant vessel|convoy escort)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/US_Navy_080108-N-1598C-087_The_guided-missile_destroyer_USS_Hopper_(DDG_70)_transits_the_Strait_of_Hormuz.jpg?width=800'
+        match: /\b(frigate|hunting sub|anti-submarine|baltic|submarine hunter|destroyer|corvette|warship|aegis)\b/i,
+        image: 'UK_details/UK_navy_details/type_45_destroyer.png'
     },
-    // 5. Space Force, Military Satellites & Space Resilience
+    // 5. Autonomous Drones & Unmanned Systems
     {
-        match: /\b(space resilience|space force|space weapons?|satellite|orbit|aerospace command|anti-satellite|asat)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/WGS-4_satellite_processing.jpg?width=800'
+        match: /\b(drone|uav|ucav|unmanned|bayraktar|tb2|mq-9|reaper|loitering|autonomous)\b/i,
+        image: 'Turkey_details/Turkey_airforce_details/bayraktar_tb2.png'
     },
-    // 6. Defense Diplomacy, Ministerial Defense Talks & Pentagon Bilateral
+    // 6. Meteor Missile, Gripen & Beyond-Visual-Range
     {
-        match: /\b(defence minister|defense minister|pentagon|streeting|healey|austin|rare visit|bilateral talks|defense talks|military envoy)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/The_Pentagon_US_Department_of_Defense_headquarters.jpg?width=800'
+        match: /\b(meteor|gripen|jas 39|beyond-visual-range|bvr)\b/i,
+        image: 'Sweden_details/Sweden_airforce_details/jas39_gripen_cd.png'
     },
-    // 7. Civilians, Reservists & Whole-of-Society War Mobilization
-    {
-        match: /\b(civilians?|civilian defense|reserves?|reservists?|mobilization|home front|back military|conscription|civil protection)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/British_Army_soldiers_on_patrol_in_Helmand.jpg?width=800'
-    },
-    // 8. Meteor Missile, Gripen & Beyond-Visual-Range
-    {
-        match: /\b(meteor|gripen|air-to-air missile|beyond-visual-range|bvr)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/JAS_39_Gripen_with_Meteor_missiles.jpg?width=800'
-    },
-    // 9. Arctic RAF / Typhoon / Combat Aviation
-    {
-        match: /\b(raf|typhoon|arctic cargo|arctic aircraft|eurofighter|air force|fighter jet)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/RAF_Eurofighter_EF-2000_Typhoon_F2_Lofting-1.jpg?width=800'
-    },
-    // 10. NATO Naval Fleet / French Admiral / Warships Flagship / Task Group
-    {
-        match: /\b(admiral|nato ship|french admiral|flagship|naval fleet|task group|flotilla|standing maritime)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/Ships_of_Standing_NATO_Maritime_Group_1.jpg?width=800'
-    },
-    // 11. Frigate / Anti-Submarine Warfare / Baltic Sea Patrol / Canadian Frigate
-    {
-        match: /\b(frigate|hunting sub|anti-submarine|baltic|submarine hunter|canadian frigate|destroyer)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/HMCS_Regina_in_2025.jpg?width=800'
-    },
-    // 12. Explosives / Munitions / Shells / Ammunition / 155mm / Artillery Rounds
-    {
-        match: /\b(explosives?|munitions?|ammunition|artillery shell|ordnance|propellant|powder|155mm|he-t|rounds?)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/USMC-100414-M-5241M-001.jpg?width=800'
-    },
-    // 13. Heavy Airlifter / Cargo Transport Aircraft
-    {
-        match: /\b(cargo|airlifter|heavy transport|transport aircraft|c-17|c-130|il-76|an-124|a400m)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/Il-76MD-90A_RF-78653.jpg?width=800'
-    },
-    // 14. F-35 Lightning II & 5th Gen Stealth Fighters
+    // 7. F-35 Lightning II & 5th Gen Stealth Fighters
     {
         match: /\b(f-35|f35|lightning ii|stealth fighter)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/F-35A_flight_(cropped).jpg?width=800'
+        image: 'US_details/US_airforce_details/f35_lightning_ii.png'
     },
-    // 15. F-16 Fighting Falcon
+    // 8. F-16 Fighting Falcon
     {
         match: /\b(f-16|f16|fighting falcon)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/F-16_June_2008.jpg?width=800'
+        image: 'US_details/US_airforce_details/f16_fighting_falcon.png'
     },
-    // 16. Rafale Combat Aircraft
+    // 9. Rafale Combat Aircraft
     {
         match: /\b(rafale|dassault)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/Rafale_-_RIAT_2009_(3751416421).jpg?width=800'
+        image: 'India_details/India_airforce_details/dassault_rafale.png'
     },
-    // 17. Tanks & Armored Ground Combat (Abrams, BMP, etc.)
+    // 10. RAF / Eurofighter / Typhoon / Combat Aviation
     {
-        match: /\b(tank|abrams|armor|armored|armoured|bmp|bmp-2|infantry fighting|t-90|zorawar|arjun)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/M1A2_SEP_v3.jpg?width=800'
+        match: /\b(raf|typhoon|eurofighter|air force|fighter jet|fighter|airspace|combat aircraft)\b/i,
+        image: 'UK_details/UK_airforce_details/typhoon_fgr4.png'
     },
-    // 18. Submarines & Undersea Warfare
+    // 11. Heavy Airlifter / Cargo Transport Aircraft / Bombers
     {
-        match: /\b(submarine|submersible|ssbn|torpedo|undersea|virginia-class)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/US_Navy_040730-N-1234E-002_PCU_Virginia_(SSN_774)_returns_to_the_General_Dynamics_Electric_Boat_shipyard.jpg?width=800'
+        match: /\b(cargo|airlifter|heavy transport|transport aircraft|c-17|c-130|il-76|an-124|a400m|bomber|b-2|b-21)\b/i,
+        image: 'UK_details/UK_airforce_details/a_400m_atlas.png'
+    },
+    // 12. Artillery, Howitzers, Munitions & Hypersonic / Missile Systems
+    {
+        match: /\b(explosives?|munitions?|ammunition|artillery|howitzer|ordnance|propellant|155mm|missile|hypersonic|ballistic|himars|patriot|rocket)\b/i,
+        image: 'US_details/US_army_details/m109_paladin.png'
+    },
+    // 13. Tanks & Armored Ground Combat
+    {
+        match: /\b(tank|abrams|leopard|challenger|armor|armored|armoured|bmp|infantry fighting|t-90|zorawar|arjun)\b/i,
+        image: 'US_details/US_army_details/m1a2_abrams.png'
+    },
+    // 14. Infantry, Soldiers, Reserves, Army & Ground Forces
+    {
+        match: /\b(army|soldier|troops|brigade|battalion|infantry|reservists?|mobilization|conscription|stryker|fort hood|court martial)\b/i,
+        image: 'US_details/US_army_details/stryker.png'
+    },
+    // 15. NATO, Alliances, Defense Diplomacy, Congress, Pentagon & Security
+    {
+        match: /\b(nato|allied|alliance|treaty|brussels|pentagon|defence|defense|military|senate|congress|gao|acquisition|security|intelligence|espionage)\b/i,
+        image: 'US_details/US_airforce_details/f22_raptor.png'
     }
 ];
 
-function getVerifiedDefensePhoto(title, description) {
+function getVerifiedDefensePhoto(title, description, category, source) {
     const text = `${title || ''} ${description || ''}`.toLowerCase();
     for (const item of AUTHENTIC_MILITARY_PHOTO_MAP) {
         if (item.match.test(text)) {
             return item.image;
         }
     }
-    return null;
+    const src = (source || '').toLowerCase();
+    if (src.includes('usni') || src.includes('naval')) {
+        return 'US_details/US_navy_details/nimitz_class_carrier.png';
+    }
+    if (src.includes('army')) {
+        return 'US_details/US_army_details/stryker.png';
+    }
+    if (category === 'tech') return 'US_details/US_airforce_details/f35_lightning_ii.png';
+    if (category === 'conflict') return 'US_details/US_army_details/m1a2_abrams.png';
+    return 'UK_details/UK_navy_details/type_45_destroyer.png';
 }
 
 function wrapText(text, maxCharsPerLine, maxLines) {
@@ -3185,7 +3225,7 @@ function generateDefenseBriefingImage(title, category, source) {
     const line2 = lines[1] ? lines[1].replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;') : '';
 
     const svg = `
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" width="800" height="500">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 420" width="800" height="420">
   <defs>
     <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#040913"/>
@@ -3197,36 +3237,25 @@ function generateDefenseBriefingImage(title, category, source) {
     </pattern>
   </defs>
   
-  <rect width="800" height="500" fill="url(#bg)"/>
-  <rect width="800" height="500" fill="url(#grid)"/>
-  
-  <path d="M 25,45 L 25,25 L 45,25" fill="none" stroke="${cfg.color}" stroke-width="2.5"/>
-  <path d="M 775,45 L 775,25 L 755,25" fill="none" stroke="${cfg.color}" stroke-width="2.5"/>
-  <path d="M 25,455 L 25,475 L 45,475" fill="none" stroke="${cfg.color}" stroke-width="2.5"/>
-  <path d="M 775,455 L 775,475 L 755,475" fill="none" stroke="${cfg.color}" stroke-width="2.5"/>
+  <rect width="800" height="420" fill="url(#bg)"/>
+  <rect width="800" height="420" fill="url(#grid)"/>
 
-  <rect x="0" y="0" width="800" height="38" fill="rgba(3,8,16,0.85)"/>
-  <line x1="0" y1="38" x2="800" y2="38" stroke="${cfg.color}" stroke-width="1.5" stroke-opacity="0.4"/>
-  <text x="35" y="24" fill="${cfg.color}" font-family="monospace" font-size="12" font-weight="bold" letter-spacing="2">◈ GLOBAL MILITARY INTELLIGENCE // BRIEFING WIRE</text>
-  <text x="765" y="24" text-anchor="end" fill="rgba(255,255,255,0.7)" font-family="monospace" font-size="11" letter-spacing="1.5">[ DISPATCH // OPERATIONAL ]</text>
-
-  <g transform="translate(0,-15)">
+  <g transform="translate(0,-42) scale(0.88)" style="transform-origin: 400px 210px;">
     ${cfg.icon}
-    <text x="400" y="380" text-anchor="middle" fill="${cfg.color}" font-family="monospace" font-size="11" letter-spacing="2" opacity="0.9">${cfg.telemetry}</text>
   </g>
 
-  <rect x="0" y="380" width="800" height="120" fill="rgba(3,7,15,0.96)"/>
-  <line x1="0" y1="380" x2="800" y2="380" stroke="${cfg.color}" stroke-width="1.5" stroke-opacity="0.6"/>
+  <rect x="0" y="300" width="800" height="120" fill="rgba(3,7,15,0.94)"/>
+  <line x1="0" y1="300" x2="800" y2="300" stroke="${cfg.color}" stroke-width="1.5" stroke-opacity="0.6"/>
   
-  <rect x="35" y="394" width="280" height="20" rx="3" fill="${cfg.accent}" stroke="${cfg.color}" stroke-width="1"/>
-  <text x="45" y="408" fill="${cfg.color}" font-family="monospace" font-size="9" font-weight="bold" letter-spacing="1.5">${cfg.badge}</text>
-  <text x="765" y="408" text-anchor="end" fill="#94a3b8" font-family="monospace" font-size="10" letter-spacing="1">SOURCE: ${safeSource}</text>
+  <rect x="35" y="314" width="280" height="20" rx="3" fill="${cfg.accent}" stroke="${cfg.color}" stroke-width="1"/>
+  <text x="45" y="328" fill="${cfg.color}" font-family="monospace" font-size="9" font-weight="bold" letter-spacing="1.5">${cfg.badge}</text>
+  <text x="765" y="328" text-anchor="end" fill="#94a3b8" font-family="monospace" font-size="10" letter-spacing="1">SOURCE: ${safeSource}</text>
 
-  <text x="35" y="440" fill="#ffffff" font-family="'Segoe UI', Roboto, sans-serif, monospace" font-size="18" font-weight="700">${line1}</text>
-  ${line2 ? `<text x="35" y="466" fill="#cbd5e1" font-family="'Segoe UI', Roboto, sans-serif, monospace" font-size="16" font-weight="600">${line2}</text>` : ''}
+  <text x="35" y="360" fill="#ffffff" font-family="'Segoe UI', Roboto, sans-serif, monospace" font-size="18" font-weight="700">${line1}</text>
+  ${line2 ? `<text x="35" y="384" fill="#cbd5e1" font-family="'Segoe UI', Roboto, sans-serif, monospace" font-size="16" font-weight="600">${line2}</text>` : ''}
 
-  <text x="35" y="490" fill="#64748b" font-family="monospace" font-size="9" letter-spacing="2">SECTOR: ${topic} // LAT 51.50°N LON 0.12°W // VERIFIED MILITARY DISPATCH</text>
-  <text x="765" y="490" text-anchor="end" fill="#64748b" font-family="monospace" font-size="9" letter-spacing="1">SECURE INTEL ARCHIVE</text>
+  <text x="35" y="406" fill="#64748b" font-family="monospace" font-size="9" letter-spacing="2">SECTOR: ${topic} // VERIFIED MILITARY DISPATCH</text>
+  <text x="765" y="406" text-anchor="end" fill="#64748b" font-family="monospace" font-size="9" letter-spacing="1">SECURE INTEL ARCHIVE</text>
 </svg>`.trim();
 
     return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
@@ -3236,14 +3265,25 @@ function getGeneratedDefenseImage(title, description, category, source) {
     return generateDefenseBriefingImage(title, category, source);
 }
 
-// Immediate, bulletproof error handler — swaps failed image directly to guaranteed inline SVG briefing graphic
+// Resilient error handler — first upgrades to a local verified military photo, then inline SVG as last resort
 function newsImageError(img) {
     try {
-        img.onerror = null;
+        const step = img.getAttribute('data-fallback-step') || '0';
         const category = img.getAttribute('data-category') || 'defense';
         const title = img.getAttribute('data-title') || 'Defense Intelligence';
         const source = img.getAttribute('data-source') || 'Defense Dispatch';
-        // Immediately assign the bulletproof inline SVG briefing graphic (zero network request, guaranteed 100% reliable)
+        const desc = img.getAttribute('data-desc') || '';
+
+        if (step === '0') {
+            const verifiedPhoto = getVerifiedDefensePhoto(title, desc, category, source);
+            const currentSrc = img.getAttribute('src') || '';
+            if (verifiedPhoto && currentSrc !== verifiedPhoto && !currentSrc.endsWith('/' + verifiedPhoto)) {
+                img.setAttribute('data-fallback-step', '1');
+                img.src = verifiedPhoto;
+                return;
+            }
+        }
+        img.onerror = null;
         img.src = generateDefenseBriefingImage(title, category, source);
     } catch (e) {
         img.onerror = null;
@@ -3257,19 +3297,23 @@ function renderNewsCard(article, index) {
         year: 'numeric'
     });
     const categoryLabel = getCategoryLabel(article.category);
+    const safeTitle = (article.title || '').replace(/"/g, '&quot;');
+    const safeDesc = (article.description || '').substring(0, 200).replace(/"/g, '&quot;');
+    const safeSource = (article.source || '').replace(/"/g, '&quot;');
     const imageUrl = (article.image && isValidNewsImage(article.image))
         ? article.image
-        : (getVerifiedDefensePhoto(article.title, article.description) || generateDefenseBriefingImage(article.title, article.category, article.source));
+        : (getVerifiedDefensePhoto(article.title, article.description, article.category, article.source) || generateDefenseBriefingImage(article.title, article.category, article.source));
 
     return `
         <article class="news-card" onclick="openNewsModal(${index})">
             <div class="news-card-image" style="background:linear-gradient(135deg,#09131f,#0d1b2a);">
-                <img src="${imageUrl}" alt="${(article.title || '').replace(/"/g, '&quot;')}"
+                <img src="${imageUrl}" alt="${safeTitle}"
                      loading="lazy"
                      referrerpolicy="no-referrer"
                      data-category="${article.category || 'defense'}"
-                     data-title="${(article.title || '').replace(/"/g, '&quot;')}"
-                     data-source="${(article.source || '').replace(/"/g, '&quot;')}"
+                     data-title="${safeTitle}"
+                     data-desc="${safeDesc}"
+                     data-source="${safeSource}"
                      onerror="newsImageError(this)">
                 <span class="news-card-category">${categoryLabel}</span>
             </div>
@@ -3345,12 +3389,12 @@ function openNewsModal(index) {
     const textEl = document.getElementById('news-modal-text');
     const externalBtn = document.getElementById('news-modal-external');
 
-    // Set image — use verified article image or tailored generated defense visual
+    // Set image — use verified article image or tailored local defense photo
     const mImgUrl = (article.image && isValidNewsImage(article.image))
         ? article.image
-        : (getVerifiedDefensePhoto(article.title, article.description) || generateDefenseBriefingImage(article.title, article.category, article.source));
+        : (getVerifiedDefensePhoto(article.title, article.description, article.category, article.source) || generateDefenseBriefingImage(article.title, article.category, article.source));
     imageContainer.style.background = 'linear-gradient(135deg,#09131f,#0d1b2a)';
-    imageContainer.innerHTML = '<img src="' + mImgUrl + '" alt="' + (article.title || '').replace(/"/g, '&quot;') + '" referrerpolicy="no-referrer" data-category="' + (article.category || 'defense') + '" data-title="' + (article.title || '').replace(/"/g, '&quot;') + '" data-source="' + (article.source || '').replace(/"/g, '&quot;') + '" onerror="newsImageError(this)">';
+    imageContainer.innerHTML = '<img src="' + mImgUrl + '" alt="' + (article.title || '').replace(/"/g, '&quot;') + '" referrerpolicy="no-referrer" data-category="' + (article.category || 'defense') + '" data-title="' + (article.title || '').replace(/"/g, '&quot;') + '" data-desc="' + (article.description || '').substring(0, 200).replace(/"/g, '&quot;') + '" data-source="' + (article.source || '').replace(/"/g, '&quot;') + '" onerror="newsImageError(this)">';
 
     categoryEl.textContent = getCategoryLabel(article.category);
     titleEl.innerHTML = article.title;
