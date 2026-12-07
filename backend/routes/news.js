@@ -6,20 +6,17 @@ let cachedNews = null;
 let lastCacheTime = 0;
 let inFlightFetch = null;
 const CACHE_TTL = 10 * 60 * 1000; // 10 minutes
-const WP_TIMEOUT_MS = 12000;
+const WP_TIMEOUT_MS = 15000;
 const RSS_TIMEOUT_MS = 8000;
 
-// Verified, high-reliability military and defense news RSS feeds
+// Verified, high-reliability military and defense news RSS feeds (non-WP or fallback sources)
 const RSS_FEEDS = [
     { url: 'https://www.defensenews.com/arc/outboundfeeds/rss/?outputType=xml', name: 'Defense News' },
-    { url: 'https://www.armytimes.com/arc/outboundfeeds/rss/?outputType=xml', name: 'Army Times' },
-    { url: 'https://news.usni.org/feed', name: 'USNI News' },
-    { url: 'https://idrw.org/feed/', name: 'Indian Defence Research Wing' },
-    { url: 'https://www.navalnews.com/feed/', name: 'Naval News' }
+    { url: 'https://www.armytimes.com/arc/outboundfeeds/rss/?outputType=xml', name: 'Army Times' }
 ];
 
 // Scoped WordPress REST API fields cut payload size ~68% and prevent origin timeouts
-const WP_QUERY_PARAMS = 'per_page=20&_embed=wp:featuredmedia&_fields=title,excerpt,content,link,date,_links.wp:featuredmedia,_embedded';
+const WP_QUERY_PARAMS = 'per_page=25&_embed=wp:featuredmedia&_fields=title,excerpt,content,link,date,_links.wp:featuredmedia,_embedded';
 
 // Verified direct WordPress REST API sources providing embedded authentic featured media (with RSS fallback)
 const WP_SOURCES = [
@@ -32,6 +29,21 @@ const WP_SOURCES = [
         url: `https://www.livefistdefence.com/wp-json/wp/v2/posts?${WP_QUERY_PARAMS}`,
         rssFallbackUrl: 'https://www.livefistdefence.com/feed/',
         name: 'LiveFist Defence'
+    },
+    {
+        url: `https://news.usni.org/wp-json/wp/v2/posts?${WP_QUERY_PARAMS}`,
+        rssFallbackUrl: 'https://news.usni.org/feed',
+        name: 'USNI News'
+    },
+    {
+        url: `https://www.navalnews.com/wp-json/wp/v2/posts?${WP_QUERY_PARAMS}`,
+        rssFallbackUrl: 'https://www.navalnews.com/feed/',
+        name: 'Naval News'
+    },
+    {
+        url: `https://idrw.org/wp-json/wp/v2/posts?${WP_QUERY_PARAMS}`,
+        rssFallbackUrl: 'https://idrw.org/feed/',
+        name: 'Indian Defence Research Wing'
     }
 ];
 
@@ -99,6 +111,9 @@ const MILITARY_EQUIPMENT_KEYWORDS = [
     { match: /\b(nasams)\b/i, subject: 'NASAMS' },
     { match: /\b(david's sling)\b/i, subject: "David's Sling" },
     { match: /\b(javelin missile|fgm-148)\b/i, subject: 'FGM-148 Javelin' },
+    { match: /\b(long-range hypersonic weapon|dark eagle|lrhw)\b/i, subject: 'Long-Range Hypersonic Weapon' },
+    { match: /\b(thaad|terminal high altitude area defense)\b/i, subject: 'Terminal High Altitude Area Defense' },
+    { match: /\b(aegis combat system|aegis destroyer|aegis ashore)\b/i, subject: 'Aegis Combat System' },
 
     // Submarines & Naval Vessels
     { match: /\b(ins arihant)\b/i, subject: 'INS Arihant' },
@@ -141,108 +156,102 @@ const MILITARY_EQUIPMENT_KEYWORDS = [
     { match: /\b(archers self-propelled|archer artillery)\b/i, subject: 'Archer Artillery System' }
 ];
 
-// Verified, authentic military photographs hosted on Wikimedia Commons via official Special:FilePath
+// Verified, authentic local military photographs served reliably with zero external rate-limits
 const AUTHENTIC_MILITARY_PHOTO_MAP = [
-    // 1. Intelligence, Counter-Intelligence, Spy-Catchers, Defense Security & Whitehall MOD
+    // 1. Strategic Nuclear Deterrent & SSBN Submarines
     {
-        match: /\b(spy|spy-catcher|counter-intelligence|counterintelligence|espionage|secret agent|treason|mole|whistleblower|classified leak|intelligence chief|defence chief|security chief|ministry of defence|mod\b|whitehall|military police|court martial|arrest)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/Ministry_of_Defence_Main_Building_Mars_2014.jpg?width=800'
+        match: /\b(deterrent|deterrence|trident|nuclear deterrent|nuclear submarine|deterrence patrol|patrol record|vanguard|ssbn|ohio-class|columbia-class|strategic patrol)\b/i,
+        image: 'UK_details/UK_navy_details/vanguard_class_ssbn.png'
     },
-    // 2. NATO Alliances, Summits, Preparedness & Readiness Baselines
+    // 2. Submarines & Undersea Warfare
     {
-        match: /\b(nato|allied|alliance|preparedness|pledge|treaty|brussels|civil readiness|readiness baselines?|coalition|defense pact|defense spending)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/Brussels_NATO_Headquarters.jpg?width=800'
+        match: /\b(submarine|submersible|torpedo|undersea|virginia-class|astute|scorpene|kalvari)\b/i,
+        image: 'US_details/US_navy_details/virginia_class_ssn.png'
     },
-    // 3. Strategic Nuclear Deterrent & Trident Submarines
+    // 3. Maritime Chokepoints, Aircraft Carriers & Fleet Operations
     {
-        match: /\b(deterrent|trident|nuclear deterrent|nuclear submarine|deterrence patrol|patrol record|vanguard|ssbn|strategic patrol)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/HMS_Vanguard_(S28).jpg?width=800'
+        match: /\b(hormuz|strait|chokepoint|red sea|bab-el-mandeb|tanker|commercial shipping|merchant vessel|convoy escort|aircraft carrier|carrier strike|cno|chief of naval operations|fleet|navy|naval|admiral|maritime)\b/i,
+        image: 'US_details/US_navy_details/nimitz_class_carrier.png'
     },
-    // 4. Maritime Chokepoints, Strait of Hormuz & Commercial Shipping Protection
+    // 4. Frigates, Destroyers & Anti-Submarine Warfare
     {
-        match: /\b(hormuz|strait|chokepoint|red sea|bab-el-mandeb|tanker|commercial shipping|shipping jammed|merchant vessel|convoy escort)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/US_Navy_080108-N-1598C-087_The_guided-missile_destroyer_USS_Hopper_(DDG_70)_transits_the_Strait_of_Hormuz.jpg?width=800'
+        match: /\b(frigate|hunting sub|anti-submarine|baltic|submarine hunter|destroyer|corvette|warship|aegis)\b/i,
+        image: 'UK_details/UK_navy_details/type_45_destroyer.png'
     },
-    // 5. Space Force, Military Satellites & Space Resilience
+    // 5. Autonomous Drones & Unmanned Systems
     {
-        match: /\b(space resilience|space force|space weapons?|satellite|orbit|aerospace command|anti-satellite|asat)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/WGS-4_satellite_processing.jpg?width=800'
+        match: /\b(drone|uav|ucav|unmanned|bayraktar|tb2|mq-9|reaper|loitering|autonomous)\b/i,
+        image: 'Turkey_details/Turkey_airforce_details/bayraktar_tb2.png'
     },
-    // 6. Defense Diplomacy, Ministerial Defense Talks & Pentagon Bilateral
+    // 6. Meteor Missile, Gripen & Beyond-Visual-Range
     {
-        match: /\b(defence minister|defense minister|pentagon|streeting|healey|austin|rare visit|bilateral talks|defense talks|military envoy)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/The_Pentagon_US_Department_of_Defense_headquarters.jpg?width=800'
+        match: /\b(meteor|gripen|jas 39|beyond-visual-range|bvr)\b/i,
+        image: 'Sweden_details/Sweden_airforce_details/jas39_gripen_cd.png'
     },
-    // 7. Civilians, Reservists & Whole-of-Society War Mobilization
-    {
-        match: /\b(civilians?|civilian defense|reserves?|reservists?|mobilization|home front|back military|conscription|civil protection)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/British_Army_soldiers_on_patrol_in_Helmand.jpg?width=800'
-    },
-    // 8. Meteor Missile, Gripen & Beyond-Visual-Range
-    {
-        match: /\b(meteor|gripen|air-to-air missile|beyond-visual-range|bvr)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/JAS_39_Gripen_with_Meteor_missiles.jpg?width=800'
-    },
-    // 9. Arctic RAF / Typhoon / Combat Aviation
-    {
-        match: /\b(raf|typhoon|arctic cargo|arctic aircraft|eurofighter|air force|fighter jet)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/RAF_Eurofighter_EF-2000_Typhoon_F2_Lofting-1.jpg?width=800'
-    },
-    // 10. NATO Naval Fleet / French Admiral / Warships Flagship / Task Group
-    {
-        match: /\b(admiral|nato ship|french admiral|flagship|naval fleet|task group|flotilla|standing maritime)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/Ships_of_Standing_NATO_Maritime_Group_1.jpg?width=800'
-    },
-    // 11. Frigate / Anti-Submarine Warfare / Baltic Sea Patrol / Canadian Frigate
-    {
-        match: /\b(frigate|hunting sub|anti-submarine|baltic|submarine hunter|canadian frigate|destroyer)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/HMCS_Regina_in_2025.jpg?width=800'
-    },
-    // 12. Explosives / Munitions / Shells / Ammunition / 155mm / Artillery Rounds
-    {
-        match: /\b(explosives?|munitions?|ammunition|artillery shell|ordnance|propellant|powder|155mm|he-t|rounds?)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/USMC-100414-M-5241M-001.jpg?width=800'
-    },
-    // 13. Heavy Airlifter / Cargo Transport Aircraft
-    {
-        match: /\b(cargo|airlifter|heavy transport|transport aircraft|c-17|c-130|il-76|an-124|a400m)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/Il-76MD-90A_RF-78653.jpg?width=800'
-    },
-    // 14. F-35 Lightning II & 5th Gen Stealth Fighters
+    // 7. F-35 Lightning II & 5th Gen Stealth Fighters
     {
         match: /\b(f-35|f35|lightning ii|stealth fighter)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/F-35A_flight_(cropped).jpg?width=800'
+        image: 'US_details/US_airforce_details/f35_lightning_ii.png'
     },
-    // 15. F-16 Fighting Falcon
+    // 8. F-16 Fighting Falcon
     {
         match: /\b(f-16|f16|fighting falcon)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/F-16_June_2008.jpg?width=800'
+        image: 'US_details/US_airforce_details/f16_fighting_falcon.png'
     },
-    // 16. Rafale Combat Aircraft
+    // 9. Rafale Combat Aircraft
     {
         match: /\b(rafale|dassault)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/Rafale_-_RIAT_2009_(3751416421).jpg?width=800'
+        image: 'India_details/India_airforce_details/dassault_rafale.png'
     },
-    // 17. Tanks & Armored Ground Combat (Abrams, BMP, etc.)
+    // 10. RAF / Eurofighter / Typhoon / Combat Aviation
     {
-        match: /\b(tank|abrams|armor|armored|armoured|bmp|bmp-2|infantry fighting|t-90|zorawar|arjun)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/M1A2_SEP_v3.jpg?width=800'
+        match: /\b(raf|typhoon|eurofighter|air force|fighter jet|fighter|airspace|combat aircraft)\b/i,
+        image: 'UK_details/UK_airforce_details/typhoon_fgr4.png'
     },
-    // 18. Submarines & Undersea Warfare
+    // 11. Heavy Airlifter / Cargo Transport Aircraft / Bombers
     {
-        match: /\b(submarine|submersible|ssbn|torpedo|undersea|virginia-class)\b/i,
-        image: 'https://commons.wikimedia.org/wiki/Special:FilePath/US_Navy_040730-N-1234E-002_PCU_Virginia_(SSN_774)_returns_to_the_General_Dynamics_Electric_Boat_shipyard.jpg?width=800'
+        match: /\b(cargo|airlifter|heavy transport|transport aircraft|c-17|c-130|il-76|an-124|a400m|bomber|b-2|b-21)\b/i,
+        image: 'UK_details/UK_airforce_details/a_400m_atlas.png'
+    },
+    // 12. Artillery, Howitzers, Munitions & Hypersonic / Missile Systems
+    {
+        match: /\b(explosives?|munitions?|ammunition|artillery|howitzer|ordnance|propellant|155mm|missile|hypersonic|ballistic|himars|patriot|rocket)\b/i,
+        image: 'US_details/US_army_details/m109_paladin.png'
+    },
+    // 13. Tanks & Armored Ground Combat
+    {
+        match: /\b(tank|abrams|leopard|challenger|armor|armored|armoured|bmp|infantry fighting|t-90|zorawar|arjun)\b/i,
+        image: 'US_details/US_army_details/m1a2_abrams.png'
+    },
+    // 14. Infantry, Soldiers, Reserves, Army & Ground Forces
+    {
+        match: /\b(army|soldier|troops|brigade|battalion|infantry|reservists?|mobilization|conscription|stryker|fort hood|court martial)\b/i,
+        image: 'US_details/US_army_details/stryker.png'
+    },
+    // 15. NATO, Alliances, Defense Diplomacy, Congress, Pentagon & Security
+    {
+        match: /\b(nato|allied|alliance|treaty|brussels|pentagon|defence|defense|military|senate|congress|gao|acquisition|security|intelligence|espionage)\b/i,
+        image: 'US_details/US_airforce_details/f22_raptor.png'
     }
 ];
 
-function getVerifiedDefensePhoto(title, description) {
+function getVerifiedDefensePhoto(title, description, category, source) {
     const text = `${title || ''} ${description || ''}`.toLowerCase();
     for (const item of AUTHENTIC_MILITARY_PHOTO_MAP) {
         if (item.match.test(text)) {
             return item.image;
         }
     }
-    return null;
+    const src = (source || '').toLowerCase();
+    if (src.includes('usni') || src.includes('naval')) {
+        return 'US_details/US_navy_details/nimitz_class_carrier.png';
+    }
+    if (src.includes('army')) {
+        return 'US_details/US_army_details/stryker.png';
+    }
+    if (category === 'tech') return 'US_details/US_airforce_details/f35_lightning_ii.png';
+    if (category === 'conflict') return 'US_details/US_army_details/m1a2_abrams.png';
+    return 'UK_details/UK_navy_details/type_45_destroyer.png';
 }
 
 function wrapText(text, maxCharsPerLine, maxLines) {
@@ -462,7 +471,7 @@ function generateDefenseBriefingImage(title, category, source) {
     const line2 = lines[1] ? lines[1].replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;') : '';
 
     const svg = `
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500" width="800" height="500">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 420" width="800" height="420">
   <defs>
     <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#040913"/>
@@ -474,36 +483,25 @@ function generateDefenseBriefingImage(title, category, source) {
     </pattern>
   </defs>
   
-  <rect width="800" height="500" fill="url(#bg)"/>
-  <rect width="800" height="500" fill="url(#grid)"/>
-  
-  <path d="M 25,45 L 25,25 L 45,25" fill="none" stroke="${cfg.color}" stroke-width="2.5"/>
-  <path d="M 775,45 L 775,25 L 755,25" fill="none" stroke="${cfg.color}" stroke-width="2.5"/>
-  <path d="M 25,455 L 25,475 L 45,475" fill="none" stroke="${cfg.color}" stroke-width="2.5"/>
-  <path d="M 775,455 L 775,475 L 755,475" fill="none" stroke="${cfg.color}" stroke-width="2.5"/>
+  <rect width="800" height="420" fill="url(#bg)"/>
+  <rect width="800" height="420" fill="url(#grid)"/>
 
-  <rect x="0" y="0" width="800" height="38" fill="rgba(3,8,16,0.85)"/>
-  <line x1="0" y1="38" x2="800" y2="38" stroke="${cfg.color}" stroke-width="1.5" stroke-opacity="0.4"/>
-  <text x="35" y="24" fill="${cfg.color}" font-family="monospace" font-size="12" font-weight="bold" letter-spacing="2">◈ GLOBAL MILITARY INTELLIGENCE // BRIEFING WIRE</text>
-  <text x="765" y="24" text-anchor="end" fill="rgba(255,255,255,0.7)" font-family="monospace" font-size="11" letter-spacing="1.5">[ DISPATCH // OPERATIONAL ]</text>
-
-  <g transform="translate(0,-15)">
+  <g transform="translate(0,-42) scale(0.88)" style="transform-origin: 400px 210px;">
     ${cfg.icon}
-    <text x="400" y="380" text-anchor="middle" fill="${cfg.color}" font-family="monospace" font-size="11" letter-spacing="2" opacity="0.9">${cfg.telemetry}</text>
   </g>
 
-  <rect x="0" y="380" width="800" height="120" fill="rgba(3,7,15,0.96)"/>
-  <line x1="0" y1="380" x2="800" y2="380" stroke="${cfg.color}" stroke-width="1.5" stroke-opacity="0.6"/>
+  <rect x="0" y="300" width="800" height="120" fill="rgba(3,7,15,0.94)"/>
+  <line x1="0" y1="300" x2="800" y2="300" stroke="${cfg.color}" stroke-width="1.5" stroke-opacity="0.6"/>
   
-  <rect x="35" y="394" width="280" height="20" rx="3" fill="${cfg.accent}" stroke="${cfg.color}" stroke-width="1"/>
-  <text x="45" y="408" fill="${cfg.color}" font-family="monospace" font-size="9" font-weight="bold" letter-spacing="1.5">${cfg.badge}</text>
-  <text x="765" y="408" text-anchor="end" fill="#94a3b8" font-family="monospace" font-size="10" letter-spacing="1">SOURCE: ${safeSource}</text>
+  <rect x="35" y="314" width="280" height="20" rx="3" fill="${cfg.accent}" stroke="${cfg.color}" stroke-width="1"/>
+  <text x="45" y="328" fill="${cfg.color}" font-family="monospace" font-size="9" font-weight="bold" letter-spacing="1.5">${cfg.badge}</text>
+  <text x="765" y="328" text-anchor="end" fill="#94a3b8" font-family="monospace" font-size="10" letter-spacing="1">SOURCE: ${safeSource}</text>
 
-  <text x="35" y="440" fill="#ffffff" font-family="'Segoe UI', Roboto, sans-serif, monospace" font-size="18" font-weight="700">${line1}</text>
-  ${line2 ? `<text x="35" y="466" fill="#cbd5e1" font-family="'Segoe UI', Roboto, sans-serif, monospace" font-size="16" font-weight="600">${line2}</text>` : ''}
+  <text x="35" y="360" fill="#ffffff" font-family="'Segoe UI', Roboto, sans-serif, monospace" font-size="18" font-weight="700">${line1}</text>
+  ${line2 ? `<text x="35" y="384" fill="#cbd5e1" font-family="'Segoe UI', Roboto, sans-serif, monospace" font-size="16" font-weight="600">${line2}</text>` : ''}
 
-  <text x="35" y="490" fill="#64748b" font-family="monospace" font-size="9" letter-spacing="2">SECTOR: ${topic} // LAT 51.50°N LON 0.12°W // VERIFIED MILITARY DISPATCH</text>
-  <text x="765" y="490" text-anchor="end" fill="#64748b" font-family="monospace" font-size="9" letter-spacing="1">SECURE INTEL ARCHIVE</text>
+  <text x="35" y="406" fill="#64748b" font-family="monospace" font-size="9" letter-spacing="2">SECTOR: ${topic} // VERIFIED MILITARY DISPATCH</text>
+  <text x="765" y="406" text-anchor="end" fill="#64748b" font-family="monospace" font-size="9" letter-spacing="1">SECURE INTEL ARCHIVE</text>
 </svg>`.trim();
 
     return 'data:image/svg+xml;utf8,' + encodeURIComponent(svg);
@@ -516,11 +514,14 @@ function getGeneratedDefenseImage(title, description, category, source) {
 // In-memory cache for Wikipedia equipment lookups
 const wikiSubjectCache = new Map();
 
-// Strict image URL validation: reject ads, tracking pixels, logos, avatars, generic icons
+const LOCAL_ASSET_IMAGE_REGEX = /^(?:US_details|UK_details|India_details|France_details|Russia_details|Germany_details|Sweden_details|Turkey_details|Israel_details|Ukraine_details|Chinese_details|Japan_details|ROK_details|Conflicts_section)\/[A-Za-z0-9_\/-]+\.(?:png|jpe?g|webp)$/i;
+
+// Strict image URL validation: reject ads, tracking pixels, logos, avatars, video/embed URLs, generic icons
 function isValidImageUrl(url) {
     if (!url || typeof url !== 'string') return false;
     const cleanUrl = url.trim();
     if (cleanUrl.startsWith('data:image/svg+xml')) return true;
+    if (LOCAL_ASSET_IMAGE_REGEX.test(cleanUrl)) return true;
     if (!cleanUrl.startsWith('http://') && !cleanUrl.startsWith('https://')) return false;
 
     const lower = cleanUrl.toLowerCase();
@@ -533,6 +534,17 @@ function isValidImageUrl(url) {
     if (lower.endsWith('.svg') || lower.includes('.svg?') || lower.includes('.svg/')) {
         return false;
     }
+
+    // Reject video, audio, document, and webpage embed URLs (never valid inside <img>)
+    if (/\.(mp4|webm|mov|m4v|avi|mkv|m3u8|mpd|mp3|wav|ogg|aac|pdf)(\?|#|$)/i.test(lower)) {
+        return false;
+    }
+    const videoAndEmbedHosts = [
+        'youtube.com/embed', 'youtube-nocookie.com/embed', 'youtu.be/',
+        'player.vimeo.com', 'vimeo.com/video', 'cdn.jwplayer.com/videos',
+        'players.brightcove.net', 'dailymotion.com/embed'
+    ];
+    if (videoAndEmbedHosts.some(h => lower.includes(h))) return false;
 
     // Reject tracking pixels, analytics, ad networks, social widgets
     const adAndTrackingDomains = [
@@ -613,26 +625,49 @@ function decodeHtml(str) {
         .replace(/&#(\d+);/g, (match, dec) => String.fromCharCode(dec));
 }
 
-// Extract media image from RSS XML block in priority order
+// Extract media image from RSS XML block in priority order (skipping video/non-image tags)
 function extractImageFromRSSBlock(block) {
     if (!block) return null;
 
-    // 1. media:content url
-    const mediaContent = block.match(/<media:content[^>]+url=["']([^"']+)["']/i);
-    if (mediaContent && isValidImageUrl(mediaContent[1])) {
-        return mediaContent[1].trim();
+    const extractAttr = (attrs, name) => {
+        const m = attrs.match(new RegExp(`\\b${name}=["']([^"']+)["']`, 'i'));
+        return m ? decodeHtml(m[1]).trim() : '';
+    };
+
+    // 1. media:content tags (strictly require image medium/type when specified)
+    for (const m of block.matchAll(/<media:content\b([^>]+)>/gi)) {
+        const attrs = m[1];
+        const medium = extractAttr(attrs, 'medium').toLowerCase();
+        const type = extractAttr(attrs, 'type').toLowerCase();
+        if (medium && medium !== 'image') continue;
+        if (type && !type.startsWith('image/')) continue;
+        const url = extractAttr(attrs, 'url');
+        if (url && isValidImageUrl(url)) return url;
     }
 
-    // 2. media:thumbnail url
-    const mediaThumb = block.match(/<media:thumbnail[^>]+url=["']([^"']+)["']/i);
-    if (mediaThumb && isValidImageUrl(mediaThumb[1])) {
-        return mediaThumb[1].trim();
+    // 2. media:thumbnail tags (prefer full-size or larger thumbnails over 150x150 WP thumbs)
+    const thumbCandidates = [];
+    for (const m of block.matchAll(/<media:thumbnail\b([^>]+)>/gi)) {
+        const attrs = m[1];
+        const url = extractAttr(attrs, 'url');
+        if (url && isValidImageUrl(url)) {
+            const width = parseInt(extractAttr(attrs, 'width'), 10) || 0;
+            const isSmallWpThumb = /-\d{2,3}x\d{2,3}\.(?:jpe?g|png|webp)(?:$|\?)/i.test(url);
+            thumbCandidates.push({ url, score: width > 0 ? width : (isSmallWpThumb ? 150 : 800) });
+        }
+    }
+    if (thumbCandidates.length > 0) {
+        thumbCandidates.sort((a, b) => b.score - a.score);
+        return thumbCandidates[0].url;
     }
 
-    // 3. enclosure url
-    const enclosure = block.match(/<enclosure[^>]+url=["']([^"']+)["']/i);
-    if (enclosure && isValidImageUrl(enclosure[1])) {
-        return enclosure[1].trim();
+    // 3. enclosure tags (strictly image enclosures)
+    for (const m of block.matchAll(/<enclosure\b([^>]+)>/gi)) {
+        const attrs = m[1];
+        const type = extractAttr(attrs, 'type').toLowerCase();
+        if (type && !type.startsWith('image/')) continue;
+        const url = extractAttr(attrs, 'url');
+        if (url && isValidImageUrl(url)) return url;
     }
 
     // 4. Content or description img tags
@@ -640,11 +675,12 @@ function extractImageFromRSSBlock(block) {
                          block.match(/<content[^>]*>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/content>/i) ||
                          block.match(/<description[^>]*>(?:<!\[CDATA\[)?([\s\S]*?)(?:\]\]>)?<\/description>/i);
     if (contentMatch) {
-        const imgRegex = /<img[^>]+src=["']([^"']+)["']/gi;
+        const imgRegex = /<img\b[^>]*\b(?:src|data-src|data-lazy-src)=["']([^"']+)["']/gi;
         let imgMatch;
         while ((imgMatch = imgRegex.exec(contentMatch[1])) !== null) {
-            if (isValidImageUrl(imgMatch[1])) {
-                return imgMatch[1].trim();
+            const url = decodeHtml(imgMatch[1]).trim();
+            if (isValidImageUrl(url)) {
+                return url;
             }
         }
     }
@@ -659,31 +695,75 @@ function extractImageFromHtml(html) {
     // 1. og:image:secure_url or og:image
     const og = html.match(/<meta[^>]+property=["']og:image(?::(?:secure_)?url)?["'][^>]+content=["']([^"']+)["']/i) ||
                html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image(?::(?:secure_)?url)?["']/i);
-    if (og && isValidImageUrl(og[1])) return og[1].trim();
+    if (og) {
+        const ogUrl = decodeHtml(og[1]).trim();
+        if (isValidImageUrl(ogUrl)) return ogUrl;
+    }
 
     // 2. twitter:image
     const tw = html.match(/<meta[^>]+name=["']twitter:image(?::src)?["'][^>]+content=["']([^"']+)["']/i) ||
                html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']twitter:image(?::src)?["']/i);
-    if (tw && isValidImageUrl(tw[1])) return tw[1].trim();
+    if (tw) {
+        const twUrl = decodeHtml(tw[1]).trim();
+        if (isValidImageUrl(twUrl)) return twUrl;
+    }
 
     // 3. link rel="image_src"
     const linkSrc = html.match(/<link[^>]+rel=["']image_src["'][^>]+href=["']([^"']+)["']/i);
-    if (linkSrc && isValidImageUrl(linkSrc[1])) return linkSrc[1].trim();
+    if (linkSrc) {
+        const linkUrl = decodeHtml(linkSrc[1]).trim();
+        if (isValidImageUrl(linkUrl)) return linkUrl;
+    }
 
-    // 4. Schema.org JSON-LD
+    // 4. Schema.org JSON-LD (supports flat objects and @graph arrays)
+    const extractLdImage = (node) => {
+        if (!node || typeof node !== 'object') return null;
+        if (Array.isArray(node)) {
+            for (const item of node) {
+                const found = extractLdImage(item);
+                if (found) return found;
+            }
+            return null;
+        }
+        const candidates = [node.image, node.thumbnailUrl, node.contentUrl, node.url && node['@type'] === 'ImageObject' ? node.url : null];
+        for (const c of candidates) {
+            if (!c) continue;
+            if (typeof c === 'string') {
+                const clean = decodeHtml(c).trim();
+                if (isValidImageUrl(clean)) return clean;
+            } else if (Array.isArray(c)) {
+                const found = extractLdImage(c);
+                if (found) return found;
+            } else if (typeof c === 'object') {
+                const u = c.url || c.contentUrl || c['@id'];
+                if (typeof u === 'string') {
+                    const clean = decodeHtml(u).trim();
+                    if (isValidImageUrl(clean)) return clean;
+                }
+            }
+        }
+        if (Array.isArray(node['@graph'])) {
+            return extractLdImage(node['@graph']);
+        }
+        return null;
+    };
+
     const ldMatches = html.matchAll(/<script[^>]+type=["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi);
     for (const ld of ldMatches) {
         try {
             const data = JSON.parse(ld[1]);
-            const candidate = data.image ? (typeof data.image === 'string' ? data.image : data.image.url || (Array.isArray(data.image) ? data.image[0] : null)) : null;
-            if (candidate && isValidImageUrl(candidate)) return candidate.trim();
+            const found = extractLdImage(data);
+            if (found) return found;
         } catch (e) {}
     }
 
-    // 5. Featured image class in HTML
-    const featuredImg = html.match(/<img[^>]+class=["'][^"']*(?:wp-post-image|featured-image|entry-thumb|attachment-post-thumbnail)[^"']*["'][^>]+src=["']([^"']+)["']/i) ||
-                        html.match(/<img[^>]+src=["']([^"']+)["'][^>]+class=["'][^"']*(?:wp-post-image|featured-image|entry-thumb|attachment-post-thumbnail)[^"']*["']/i);
-    if (featuredImg && isValidImageUrl(featuredImg[1])) return featuredImg[1].trim();
+    // 5. Featured image class in HTML (supports lazy-loaded data-src / src)
+    const featuredImg = html.match(/<img[^>]+class=["'][^"']*(?:wp-post-image|featured-image|entry-thumb|attachment-post-thumbnail)[^"']*["'][^>]+(?:data-src|data-lazy-src|src)=["']([^"']+)["']/i) ||
+                        html.match(/<img[^>]+(?:data-src|data-lazy-src|src)=["']([^"']+)["'][^>]+class=["'][^"']*(?:wp-post-image|featured-image|entry-thumb|attachment-post-thumbnail)[^"']*["']/i);
+    if (featuredImg) {
+        const featUrl = decodeHtml(featuredImg[1]).trim();
+        if (isValidImageUrl(featUrl)) return featUrl;
+    }
 
     return null;
 }
@@ -872,14 +952,26 @@ async function fetchRssFeed(feedUrl, sourceName) {
 
 function extractWpFeaturedImage(post) {
     const fm = post?._embedded?.['wp:featuredmedia']?.[0];
-    if (!fm) return null;
-    const candidates = [
-        fm.source_url,
-        fm.media_details?.sizes?.large?.source_url,
-        fm.media_details?.sizes?.medium_large?.source_url
-    ];
-    for (const rawSrc of candidates) {
-        if (isValidImageUrl(rawSrc)) return rawSrc.trim();
+    if (fm) {
+        const candidates = [
+            fm.source_url,
+            fm.media_details?.sizes?.large?.source_url,
+            fm.media_details?.sizes?.medium_large?.source_url,
+            fm.media_details?.sizes?.full?.source_url
+        ];
+        for (const rawSrc of candidates) {
+            if (typeof rawSrc === 'string') {
+                const clean = decodeHtml(rawSrc).trim();
+                if (isValidImageUrl(clean)) return clean;
+            }
+        }
+    }
+    const contentHtml = post?.content?.rendered || '';
+    if (contentHtml) {
+        for (const m of contentHtml.matchAll(/<img\b[^>]*\b(?:src|data-src|data-lazy-src)=["']([^"']+)["']/gi)) {
+            const clean = decodeHtml(m[1]).trim();
+            if (isValidImageUrl(clean)) return clean;
+        }
     }
     return null;
 }
@@ -888,7 +980,7 @@ function mapWpPostToArticle(post, sourceName) {
     const img = extractWpFeaturedImage(post);
     const rawTitle = post.title?.rendered || '';
     const cleanTitle = decodeHtml(rawTitle.replace(/<[^>]*>/g, '').trim());
-    const rawExcerpt = post.excerpt?.rendered || '';
+    const rawExcerpt = post.excerpt?.rendered || post.content?.rendered || '';
     const cleanDesc = decodeHtml(rawExcerpt.replace(/<[^>]*>/g, '').trim().substring(0, 300));
     const fullContent = post.content?.rendered || cleanDesc;
     const pubDate = post.date ? new Date(post.date) : new Date();
@@ -1006,7 +1098,7 @@ async function fetchAllFeeds() {
             article.image = subjectImg;
             article.imageType = 'subject-verified';
         } else {
-            const photo = getVerifiedDefensePhoto(article.title, article.description);
+            const photo = getVerifiedDefensePhoto(article.title, article.description, article.category, article.source);
             if (photo) {
                 article.image = photo;
                 article.imageType = 'authentic-photo';
