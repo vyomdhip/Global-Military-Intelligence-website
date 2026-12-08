@@ -3476,16 +3476,16 @@ function openNewsModal(index) {
         externalBtn.style.display = 'none';
     }
 
+    const modalContent = modal.querySelector('.news-modal-content');
+    if (modalContent) {
+        // Ensure CSS transition controls the open animation without stale inline transforms
+        modalContent.style.transform = '';
+        modalContent.style.opacity = '';
+        modalContent.scrollTop = 0;
+    }
+
     modal.classList.add('active');
     document.body.style.overflow = 'hidden';
-
-    // Animate modal
-    gsap.from('.news-modal-content', {
-        scale: 0.9,
-        opacity: 0,
-        duration: 0.3,
-        ease: 'power2.out'
-    });
 }
 
 
