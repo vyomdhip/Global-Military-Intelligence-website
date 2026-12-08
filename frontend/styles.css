@@ -281,7 +281,7 @@ html {
     --z-base: 1;
     --z-dropdown: 100;
     --z-sticky: 9000;
-    --z-modal: 8990;
+    --z-modal: 10000;
     --z-toast: 1100;
 }
 
@@ -1436,18 +1436,19 @@ textarea:focus-visible {
 /* ============================================
    MODAL
    ============================================ */
-/* Nation & Content Modals: Anchored strictly below the 84px persistent navbar */
+/* Nation & Content Modals: Full-screen modal overlay matching auth and dashboard modals */
 .modal {
     position: fixed;
-    top: 84px; /* Positions modal strictly below the 84px persistent navbar */
+    inset: 0;
+    top: 0;
     left: 0;
     right: 0;
     bottom: 0;
-    z-index: var(--z-modal); /* 8990: Right below sticky navbar (9000), above all page content */
+    z-index: var(--z-modal); /* 10000: Full-viewport overlay above sticky navbar (9000) */
     display: flex;
     align-items: center;
     justify-content: center;
-    padding: 16px 20px 20px;
+    padding: 24px;
     box-sizing: border-box;
     opacity: 0;
     visibility: hidden;
@@ -1473,7 +1474,7 @@ textarea:focus-visible {
     border-radius: var(--radius-xl);
     width: 90%;
     max-width: 900px;
-    max-height: calc(100vh - 124px); /* Guarantees comfortable top & bottom margins from navbar */
+    max-height: calc(100vh - 48px); /* Matches 24px symmetric modal padding */
     overflow-y: auto;
     transform: scale(0.9) translateY(20px);
     transition: transform var(--transition-base);
@@ -3052,13 +3053,13 @@ textarea:focus-visible {
     }
 
     .modal {
-        top: 70px;
-        padding: 10px 10px 14px;
+        top: 0;
+        padding: 16px;
     }
 
     .modal-content {
         width: 95%;
-        max-height: calc(100vh - 90px);
+        max-height: calc(100vh - 32px);
         border-radius: var(--radius-lg);
     }
 }
@@ -4500,7 +4501,7 @@ textarea:focus-visible {
    ============================================ */
 .news-modal .modal-content {
     max-width: 800px;
-    max-height: calc(100vh - 124px);
+    max-height: calc(100vh - 48px);
     padding: 0;
     overflow-y: auto;
     overflow-x: hidden;
@@ -8331,8 +8332,8 @@ input:checked + .gmi-slider:before {
 /* Responsive Styles */
 @media (max-width: 992px) {
     .modal {
-        top: 76px;
-        padding: 12px 16px 18px;
+        top: 0;
+        padding: 16px;
     }
 
     .gmi-user-dashboard-modal {
@@ -8340,10 +8341,11 @@ input:checked + .gmi-slider:before {
         padding: 16px;
     }
 
-    .modal-content {
+    .modal-content,
+    .news-modal .modal-content {
         width: 96vw;
-        height: 100%;
-        max-height: calc(100vh - 105px);
+        height: auto;
+        max-height: calc(100vh - 32px);
     }
 
     .profile-modal-content.gmi-user-dashboard-shell {
@@ -8375,8 +8377,8 @@ input:checked + .gmi-slider:before {
 
 @media (max-width: 640px) {
     .modal {
-        top: 70px;
-        padding: 8px 8px 12px;
+        top: 0;
+        padding: 8px;
     }
 
     .gmi-user-dashboard-modal {
@@ -8384,10 +8386,11 @@ input:checked + .gmi-slider:before {
         padding: 8px;
     }
 
-    .modal-content {
+    .modal-content,
+    .news-modal .modal-content {
         width: 98vw;
-        height: 100%;
-        max-height: calc(100vh - 86px);
+        height: auto;
+        max-height: calc(100vh - 16px);
         border-radius: 12px;
     }
 
