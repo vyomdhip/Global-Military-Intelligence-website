@@ -611,41 +611,40 @@ function initSearch() {
 // ANIMATIONS WITH GSAP
 // ============================================
 function initAnimations() {
+    if (typeof gsap === 'undefined') return;
     gsap.registerPlugin(ScrollTrigger);
+
+    if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        return;
+    }
 
     // Hero animations
     gsap.from('.hero-title .title-line', {
-        y: 50,
+        y: 40,
         opacity: 0,
-        duration: 1,
-        stagger: 0.2,
-        ease: 'power3.out'
+        duration: 0.85,
+        stagger: 0.15,
+        ease: 'power3.out',
+        clearProps: 'opacity,transform'
     });
 
     gsap.from('.hero-subtitle', {
-        y: 30,
+        y: 24,
         opacity: 0,
-        duration: 0.8,
-        delay: 0.5,
-        ease: 'power3.out'
+        duration: 0.7,
+        delay: 0.35,
+        ease: 'power3.out',
+        clearProps: 'opacity,transform'
     });
 
     gsap.from('.hero-stats .stat-item', {
-        y: 30,
+        y: 24,
         opacity: 0,
-        duration: 0.6,
-        stagger: 0.15,
-        delay: 0.8,
-        ease: 'power3.out'
-    });
-
-    gsap.from('.hero-actions .btn', {
-        y: 20,
-        opacity: 0,
-        duration: 0.5,
-        stagger: 0.1,
-        delay: 1.2,
-        ease: 'power3.out'
+        duration: 0.55,
+        stagger: 0.12,
+        delay: 0.55,
+        ease: 'power3.out',
+        clearProps: 'opacity,transform'
     });
 }
 
