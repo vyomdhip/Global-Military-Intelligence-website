@@ -525,24 +525,27 @@ textarea:focus-visible {
     width: 100%;
     max-width: 1440px;
     margin: 0 auto;
-    padding: 0.75rem var(--space-xl);
-    display: flex;
+    padding: 0.55rem var(--space-xl);
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
     align-items: center;
-    justify-content: space-between;
+    gap: 16px;
 }
 
 .logo {
     display: flex;
     align-items: center;
-    gap: 12px;
+    gap: 10px;
     flex-shrink: 0;
+    justify-self: start;
     text-decoration: none;
     cursor: pointer;
 }
 
 .logo-icon {
-    width: 48px;
-    height: 48px;
+    width: 40px;
+    height: 40px;
+    flex-shrink: 0;
     color: var(--color-accent-gold);
     animation: pulse-glow 2s ease-in-out infinite;
 }
@@ -566,15 +569,15 @@ textarea:focus-visible {
 
 .logo-title {
     font-family: var(--font-display);
-    font-size: 1.25rem;
+    font-size: 1.1rem;
     font-weight: 700;
     color: var(--color-text-primary);
-    letter-spacing: 0.1em;
+    letter-spacing: 0.09em;
 }
 
 .logo-subtitle {
     font-family: 'Rajdhani', var(--font-display);
-    font-size: 0.72rem;
+    font-size: 0.65rem;
     font-weight: 600;
     color: #d4af37;
     letter-spacing: 0.14em;
@@ -586,19 +589,20 @@ textarea:focus-visible {
 .nav {
     display: flex;
     align-items: center;
-    gap: clamp(1.1rem, 2vw, 2.2rem);
+    gap: clamp(0.95rem, 1.5vw, 1.85rem);
     margin: 0;
     flex-shrink: 0;
+    justify-self: center;
 }
 
 .nav-link {
     font-family: var(--font-display);
-    font-size: 1rem;
+    font-size: 0.92rem;
     font-weight: 600;
     color: var(--color-text-secondary);
     text-decoration: none;
     letter-spacing: 0.05em;
-    padding: var(--space-sm) 0.5rem;
+    padding: 0.35rem 0.45rem;
     position: relative;
     transition: color var(--transition-fast);
     white-space: nowrap;
@@ -630,8 +634,9 @@ textarea:focus-visible {
 .header-right {
     display: flex;
     align-items: center;
-    gap: 14px;
+    gap: 12px;
     flex-shrink: 0;
+    justify-self: end;
 }
 
 /* Search Bar */
@@ -644,11 +649,11 @@ textarea:focus-visible {
 .search-box {
     display: flex;
     align-items: center;
-    gap: 8px;
+    gap: 7px;
     background: rgba(255, 255, 255, 0.05);
     border: 1px solid var(--color-border);
     border-radius: var(--radius-full);
-    padding: 0 var(--space-md);
+    padding: 0 0.75rem;
     transition: all var(--transition-normal);
 }
 
@@ -659,19 +664,19 @@ textarea:focus-visible {
 }
 
 .search-icon {
-    width: 18px;
-    height: 18px;
+    width: 15px;
+    height: 15px;
     color: var(--color-text-muted);
     flex-shrink: 0;
 }
 
 .search-input {
-    width: 150px;
+    width: 140px;
     background: none;
     border: none;
-    padding: var(--space-sm) var(--space-md);
+    padding: 0.4rem 0.35rem;
     font-family: var(--font-body);
-    font-size: 0.9rem;
+    font-size: 0.84rem;
     color: var(--color-text-primary);
     outline: none;
     transition: width var(--transition-normal);
@@ -684,7 +689,7 @@ textarea:focus-visible {
 }
 
 .search-box:focus-within .search-input {
-    width: 200px;
+    width: 185px;
 }
 
 .search-input::placeholder {
@@ -2968,48 +2973,53 @@ textarea:focus-visible {
    ============================================ */
 @media (max-width: 1380px) {
     .header-container {
-        padding: 0.7rem var(--space-lg);
-        gap: 12px;
+        padding: 0.5rem var(--space-lg);
+        gap: 10px;
     }
 
     .logo {
-        gap: 10px;
+        gap: 9px;
+    }
+
+    .logo-icon {
+        width: 36px;
+        height: 36px;
     }
 
     .logo-title {
-        font-size: 1.12rem;
+        font-size: 1.02rem;
     }
 
     .logo-subtitle {
-        font-size: 0.66rem;
+        font-size: 0.62rem;
     }
 
     .nav {
-        gap: clamp(0.65rem, 1.15vw, 1.35rem);
+        gap: clamp(0.6rem, 1.05vw, 1.2rem);
     }
 
     .nav-link {
-        font-size: 0.94rem;
-        padding: var(--space-sm) 0.35rem;
+        font-size: 0.88rem;
+        padding: 0.3rem 0.3rem;
     }
 
     .header-right {
-        gap: 10px;
+        gap: 9px;
     }
 
     .search-box {
-        padding: 0 0.75rem;
+        padding: 0 0.65rem;
         gap: 6px;
     }
 
     .search-input {
-        width: 125px;
-        padding: var(--space-sm) 0.4rem;
-        font-size: 0.86rem;
+        width: 120px;
+        padding: 0.35rem 0.3rem;
+        font-size: 0.82rem;
     }
 
     .search-box:focus-within .search-input {
-        width: 165px;
+        width: 155px;
     }
 }
 
@@ -5698,10 +5708,10 @@ textarea:focus-visible {
 }
 
 .auth-btn {
-    padding: 7px 18px;
+    padding: 6px 15px;
     border-radius: var(--radius-md);
     font-family: var(--font-display);
-    font-size: 0.82rem;
+    font-size: 0.8rem;
     font-weight: 600;
     cursor: pointer;
     transition: all var(--transition-base);
@@ -5740,8 +5750,8 @@ textarea:focus-visible {
 .auth-user-btn {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 5px 12px 5px 5px;
+    gap: 7px;
+    padding: 4px 10px 4px 4px;
     background: rgba(212, 175, 55, 0.08);
     border: 1px solid rgba(212, 175, 55, 0.25);
     border-radius: var(--radius-full);
@@ -5756,8 +5766,8 @@ textarea:focus-visible {
 }
 
 .auth-avatar {
-    width: 30px;
-    height: 30px;
+    width: 26px;
+    height: 26px;
     border-radius: 50%;
     background: linear-gradient(135deg, var(--color-accent-gold), #b8860b);
     display: flex;
@@ -5765,14 +5775,14 @@ textarea:focus-visible {
     justify-content: center;
     font-family: var(--font-display);
     font-weight: 700;
-    font-size: 0.8rem;
+    font-size: 0.75rem;
     color: var(--color-bg-primary);
     text-transform: uppercase;
 }
 
 .auth-username {
     font-family: var(--font-display);
-    font-size: 0.85rem;
+    font-size: 0.82rem;
     font-weight: 600;
     max-width: 100px;
     overflow: hidden;
@@ -8753,8 +8763,8 @@ input:checked+.gmi-slider:before {
 /* Auth Responsive */
 @media (max-width: 1380px) {
     .auth-btn {
-        padding: 6px 14px;
-        font-size: 0.8rem;
+        padding: 5px 12px;
+        font-size: 0.78rem;
     }
 }
 
