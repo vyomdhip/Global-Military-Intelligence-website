@@ -12448,7 +12448,7 @@ input:checked+.gmi-slider:before {
 /* ── KPI METRICS GRID ───────────────────────── */
 .gmi-kpi-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    grid-template-columns: repeat(6, minmax(0, 1fr));
     gap: 16px;
     margin-bottom: 26px;
 }
@@ -12457,7 +12457,7 @@ input:checked+.gmi-slider:before {
     background: rgba(13, 23, 42, 0.7);
     border: 1px solid rgba(148, 163, 184, 0.12);
     border-radius: 12px;
-    padding: 20px;
+    padding: 18px;
     position: relative;
     overflow: hidden;
     cursor: pointer;
@@ -12555,15 +12555,24 @@ input:checked+.gmi-slider:before {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 10px;
     margin-bottom: 10px;
 }
 
+.gmi-kpi-icon {
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+}
+
 .gmi-kpi-label {
-    font-size: 0.78rem;
+    font-size: 0.75rem;
     font-weight: 600;
     color: #94a3b8;
     text-transform: uppercase;
     letter-spacing: 0.05em;
+    line-height: 1.25;
+    min-width: 0;
 }
 
 .gmi-kpi-val {
@@ -14338,6 +14347,18 @@ input:checked+.gmi-slider:before {
 }
 
 /* ── RESPONSIVE ADAPTATIONS ─────────────────── */
+@media (max-width: 1699px) {
+    .gmi-kpi-grid {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 1120px) {
+    .gmi-kpi-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
 @media (max-width: 991px) {
     .gmi-admin-sidebar {
         position: fixed;
