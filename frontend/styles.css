@@ -3075,6 +3075,87 @@ textarea:focus-visible {
     }
 }
 
+@media (max-width: 768px) {
+    .header-container {
+        padding: 0.5rem 1rem;
+        gap: 8px;
+    }
+
+    .logo-title {
+        font-size: 0.96rem;
+    }
+
+    .logo-subtitle {
+        font-size: 0.58rem;
+    }
+
+    .header-right {
+        gap: 8px;
+        flex: 1;
+        justify-content: flex-end;
+        min-width: 0;
+    }
+
+    .search-container {
+        flex: 0 1 160px;
+        min-width: 0;
+    }
+
+    .search-box {
+        padding: 0 0.55rem;
+        gap: 5px;
+        width: 100%;
+    }
+
+    .search-input,
+    .search-box:focus-within .search-input {
+        width: 100%;
+        min-width: 0;
+        padding: 0.35rem 0.25rem;
+        font-size: 0.8rem;
+    }
+}
+
+@media (max-width: 560px) {
+    .header-container {
+        padding: 0.45rem 0.75rem;
+        gap: 8px;
+    }
+
+    .logo-icon {
+        width: 34px;
+        height: 34px;
+    }
+
+    .logo-text {
+        display: none;
+    }
+
+    .header-right {
+        gap: 6px;
+    }
+
+    .search-container {
+        flex: 1 1 auto;
+        max-width: 180px;
+    }
+
+    .search-results {
+        position: fixed;
+        top: 56px;
+        left: 12px;
+        right: 12px;
+    }
+
+    .mobile-menu-btn {
+        padding: 4px;
+    }
+
+    .mobile-menu-btn span {
+        width: 20px;
+    }
+}
+
 @media (max-height: 820px) {
     .hero {
         padding: 78px var(--space-xl) 64px;
@@ -8855,6 +8936,13 @@ input:checked+.gmi-slider:before {
     }
 }
 
+@media (max-width: 560px) {
+    .auth-btn {
+        padding: 5px 10px;
+        font-size: 0.74rem;
+    }
+}
+
 /* ============================================
    FOLLOW BUTTON ON CARDS
    ============================================ */
@@ -14447,6 +14535,11 @@ input:checked+.gmi-slider:before {
     .gmi-overview-banner {
         flex-direction: column;
         align-items: flex-start;
+    }
+
+    .gmi-search-field {
+        min-width: 0;
+        width: 100%;
     }
 }
 
